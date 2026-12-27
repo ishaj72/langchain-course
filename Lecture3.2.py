@@ -1,21 +1,19 @@
 from dotenv import load_dotenv
 load_dotenv()
-from langchain.chat_models import init_chat_model
-from langchain.tools import tool
-from langchain_core.messages import HumanMessage,SystemMessage,ToolMessage
+import ollama 
 from langsmith import traceable
 MAX_ITERATIONS = 10
 MODEL = "qwen3:1.7b"
 
 # ---- Define langchain tools ------
-@tool
+@traceable(run_type="tool")
 def get_product_price(product : str) -> float: 
     """Lookup for the price of product in the catalog"""
     print(f"Executing >>> to get details for {product}")
     prices = {"laptop":231.34,"keyboard":189.34,"headphones":876.12}
     return prices.get(product,0)
 
-@tool
+@traceable(run_type="tool")
 def apply_discount(price: float , discount_tier:str) -> float:
     """Apply discount to price and return final value 
     Available tiers: bronze, silver, gold"""
@@ -24,19 +22,67 @@ def apply_discount(price: float , discount_tier:str) -> float:
     discount = discount_percent.get(discount_tier,0)
     return round(price * (1-discount/100),2)
 
-@traceable(name="langchain agent loop")
-def run_agent(question: str):
-    tools = [get_product_price, apply_discount]
-    tools_dict = {t.name: t for t in tools}
-    llm = init_chat_model(f"ollama:{MODEL}",temperature=0)
-    llm_with_tools = llm.bind_tools(tools)
+# these are usually auto generated here written is similar to doc
+tools_for_llm = [
+    {
+    "type":"function",
+    "function":{
+        "name":"get_product_price",
+        "description":"Look up to the price of product in catalog",
+        "parameters": 
+            {
+                "type":"object",
+                "properties":
+                {
+                "product":
+                    {
+                        "type":"string",
+                        "description":"The product name, e.g. 'laptop','headphone','keyword'",
+                    },
+                },
+                    "required":["product"]
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "apply_discount",
+            "description": "Apply a discount tier to a price and return the final price. Available tiers: bronze, silver, gold.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "price": {"type": "number", "description": "The original price"},
+                    "discount_tier": {
+                        "type": "string",
+                        "description": "The discount tier: 'bronze', 'silver', or 'gold'",
+                    },
+                },
+                "required": ["price", "discount_tier"],
+            },
+        },
+    },
+]
 
+
+@traceable(name="OllamaChat",run_type="llm")
+def ollama_chat_traced(messages):
+    return ollama.chat(model=MODEL,tools=tools_for_llm,messages=messages)
+
+@traceable(name="Ollama agent loop")
+def run_agent(question: str):
+    tools_dict = {
+        "get_product_price" : get_product_price,
+        "apply_discount" : apply_discount,
+    }
+    
     print(f"Question: {question}")
     print("=" * 60)
 
     message = [
-        SystemMessage (
-            content="You are here for shopping assistant." 
+        {
+        "role":"system",
+            "content":("You are here for shopping assistant." 
             "You have access to product catalog"
             "and discuss a catalog tool \n\n"
             "STRICT RULES - you must follow these rules exactly: \n"
@@ -46,30 +92,43 @@ def run_agent(question: str):
             "3.Never calculate discount using math. Always use apply_discount tool.\n"
             "4.If user did not specify discount tier ask them which tier to use - do not assume. \n"
         ),
-        HumanMessage(content=question),
+        },
+        {
+            "role":"user","content":question
+        }
+
+        #In ollama human message is called as user; which conversion is automatically done in init_chat
     ]
     for iterations in range(1,MAX_ITERATIONS+1):
         print(f"--Iteration: {iterations} --")
-        ai_message = llm_with_tools.invoke(message)
+
+        response = ollama_chat_traced(messages=message)
+        ai_message = response.message
         tool_calls = ai_message.tool_calls
         if not tool_calls:
             print(f"\nFinal Ans : {ai_message.content}")
             return ai_message.content
 
         tool_call = tool_calls[0]
-        tool_name = tool_call.get("name")
-        tool_args = tool_call.get("args",{})
-        tool_call_id = tool_call.get("id")
+        tool_name = tool_call.function.name     
+        tool_args = tool_call.function.arguments
         
         print(f"tool selected : {tool_name} with args : {tool_args}")
         tools_to_use = tools_dict.get(tool_name)
         if tools_to_use is None:
             raise ValueError("No tool found")
-        observation = tools_to_use.invoke(tool_args)
+        
+        #passing whole dict in place of invoke method 
+        observation = tools_to_use(**tool_args)
         print(f"Tool result : {observation}")   
 
         message.append(ai_message)
-        message.append(ToolMessage(content=str(observation),tool_call_id=tool_call_id))
+        message.append(
+            {
+                "role":"tool",
+                "content":str(observation)
+            }
+        )
     print("Maxed out on iterations without an answer")
     return None        
 

@@ -73,8 +73,8 @@ def run_agent(question: str):
     print("Maxed out on iterations without an answer")
     return None        
 
-if __name__ == "__main__":
-    print("Hello langchain agent")
-    print()
-    result = run_agent(question="What is the price of laptop after running gold discount?")
-    print(result)
+# if __name__ == "__main__":
+#     print("Hello langchain agent")
+#     print()
+#     result = run_agent(question="What is the price of laptop after running gold discount?")
+#     print(result)
