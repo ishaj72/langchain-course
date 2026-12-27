@@ -54,6 +54,7 @@ def run_agent(question: str):
         tool_calls = ai_message.tool_calls
         if not tool_calls:
             print(f"\nFinal Ans : {ai_message.content}")
+            return ai_message.content
 
         tool_call = tool_calls[0]
         tool_name = tool_call.get("name")
